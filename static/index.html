@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>视频文案提取器 · Bilibili / 抖音</title>
+<style>
+  :root { --bg:#0f1115; --card:#181b22; --line:#2a2f3a; --fg:#e6e8ec; --mut:#9aa3b2; --acc:#fb7299; --acc2:#22d3ee; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; }
+  .wrap { max-width:860px; margin:0 auto; padding:32px 20px 80px; }
+  h1 { font-size:24px; margin:0 0 4px; }
+  .sub { color:var(--mut); margin:0 0 24px; font-size:13px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:20px; margin-bottom:18px; }
+  textarea { width:100%; min-height:72px; resize:vertical; background:#0c0e12; color:var(--fg); border:1px solid var(--line); border-radius:10px; padding:12px; font:inherit; }
+  .row { display:flex; align-items:center; gap:14px; margin-top:12px; flex-wrap:wrap; }
+  button { background:var(--acc); color:#fff; border:0; border-radius:10px; padding:11px 22px; font-size:15px; font-weight:600; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  label.ck { color:var(--mut); font-size:13px; display:flex; align-items:center; gap:6px; cursor:pointer; }
+  .meta { display:flex; gap:16px; align-items:flex-start; }
+  .meta img { width:120px; border-radius:8px; flex:none; }
+  .meta h2 { font-size:17px; margin:0 0 6px; }
+  .meta .info { color:var(--mut); font-size:13px; }
+  .badge { display:inline-block; font-size:12px; padding:2px 8px; border-radius:999px; border:1px solid var(--line); color:var(--acc2); margin-right:6px; }
+  .warn { background:#2a210f; border:1px solid #4d3b13; color:#f1c469; padding:10px 12px; border-radius:8px; font-size:13px; margin:10px 0; }
+  .err { background:#2a1115; border:1px solid #5a1f27; color:#ff8a9b; padding:12px; border-radius:8px; }
+  .toolbar { display:flex; gap:10px; justify-content:flex-end; margin-bottom:10px; }
+  .toolbar button { background:#262b36; padding:7px 14px; font-size:13px; font-weight:500; }
+  pre.text { white-space:pre-wrap; word-break:break-word; background:#0c0e12; border:1px solid var(--line); border-radius:10px; padding:16px; max-height:520px; overflow:auto; margin:0; font:14px/1.7 inherit; }
+  .spin { display:inline-block; width:15px; height:15px; border:2px solid #fff; border-top-color:transparent; border-radius:50%; animation:r .7s linear infinite; vertical-align:-2px; margin-right:6px; }
+  @keyframes r { to { transform:rotate(360deg); } }
+  .hide { display:none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>视频文案提取器</h1>
+  <p class="sub">粘贴 Bilibili（含 BV 号）或抖音的链接 / 分享文案，拿到整篇文案。B 站走官方/AI 字幕，抖音走语音转写(ASR)。</p>
+
+  <div class="card">
+    <textarea id="url" placeholder="例如：https://www.bilibili.com/video/BVxxxxxxxxxx&#10;或抖音分享文案里的 https://v.douyin.com/xxxxx/"></textarea>
+    <div class="row">
+      <button id="go">提取文案</button>
+      <label class="ck"><input type="checkbox" id="asr" /> 强制用 ASR 转写（忽略字幕）</label>
+    </div>
+  </div>
+
+  <div id="err" class="err hide"></div>
+
+  <div id="result" class="card hide">
+    <div class="meta">
+      <img id="cover" alt="" />
+      <div>
+        <h2 id="title"></h2>
+        <div class="info" id="info"></div>
+      </div>
+    </div>
+    <div id="warns"></div>
+    <hr style="border:0;border-top:1px solid var(--line);margin:16px 0" />
+    <div class="toolbar">
+      <button id="copy">复制全文</button>
+      <button id="download">下载 .txt</button>
+    </div>
+    <pre class="text" id="text"></pre>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let lastText = "", lastTitle = "";
+
+async function run() {
+  const url = $("url").value.trim();
+  if (!url) return;
+  $("err").classList.add("hide");
+  $("result").classList.add("hide");
+  $("go").disabled = true;
+  $("go").innerHTML = '<span class="spin"></span>提取中…';
+  try {
+    const r = await fetch("/api/extract", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url, prefer_asr: $("asr").checked }),
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));
+    render(data);
+  } catch (e) {
+    $("err").textContent = "出错了：" + e.message;
+    $("err").classList.remove("hide");
+  } finally {
+    $("go").disabled = false;
+    $("go").textContent = "提取文案";
+  }
+}
+
+function render(d) {
+  lastText = d.text || "";
+  lastTitle = d.title || d.video_id;
+  $("cover").src = d.cover || "";
+  $("cover").style.display = d.cover ? "" : "none";
+  $("title").textContent = d.title || "(无标题)";
+  const dur = d.duration ? `${Math.floor(d.duration/60)}分${d.duration%60}秒` : "—";
+  const srcLabel = d.source === "subtitle" ? "官方/AI字幕" : (d.source === "asr" ? "语音转写" : "未知");
+  $("info").innerHTML =
+    `<span class="badge">${d.platform}</span>` +
+    `<span class="badge">来源:${srcLabel}</span>` +
+    (d.language ? `<span class="badge">${d.language}</span>` : "") +
+    `<br>作者：${d.author || "—"} · 时长：${dur} · ` +
+    `<a href="${d.url}" target="_blank" style="color:var(--acc2)">原视频</a>`;
+  const warns = (d.warnings || []);
+  $("warns").innerHTML = warns.map((w) => `<div class="warn">⚠️ ${w}</div>`).join("");
+  $("text").textContent = lastText || "(没有取到文案内容)";
+  $("result").classList.remove("hide");
+}
+
+$("go").addEventListener("click", run);
+$("url").addEventListener("keydown", (e) => { if (e.metaKey && e.key === "Enter") run(); });
+$("copy").addEventListener("click", () => navigator.clipboard.writeText(lastText));
+$("download").addEventListener("click", () => {
+  const blob = new Blob([lastText], { type: "text/plain;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = (lastTitle || "transcript").replace(/[\\/:*?"<>|]/g, "_") + ".txt";
+  a.click();
+});
+</script>
+</body>
+</html>
